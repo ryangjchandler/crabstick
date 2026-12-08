@@ -1,3 +1,5 @@
+<p align="center"><img src="public/logo.svg" alt="Crabstick" width="160"></p>
+
 # Crabstick
 
 A teleprompter for recording coding screencasts in one take, reading the narration aloud while you type the code. Put Crabstick in a browser window next to your editor and drive it with keys in the editor, so the editor keeps focus for the whole take.

@@ -66,8 +66,8 @@ const mcp = hosted ? mcpServer(db, { version, spec: readFileSync(join(root, 'SPE
 
 const actions = ['next', 'back', 'first', 'bigger', 'smaller'];
 const pages = new Set();
-const assets = { '/crabstick.css': 'crabstick.css', '/crabstick.js': 'crabstick.js' };
-const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' };
+const assets = { '/crabstick.css': 'crabstick.css', '/crabstick.js': 'crabstick.js', '/logo.svg': 'logo.svg' };
+const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml' };
 const file = (name) => readFileSync(join(root, 'public', name), 'utf8');
 
 function send(response, status, body, type = 'application/json', headers = {}) {

@@ -222,3 +222,5 @@ figcaption {
 .login input { border: 1px solid #2a2f39; background: #161a21; color: var(--text); }
 .login button { border: 0; background: var(--type); color: #111; font-weight: 700; cursor: pointer; }
 .login .wrong { margin: 0; color: var(--delete); }
+.login .logo { width: 120px; justify-self: center; }
+.login h1 { text-align: center; }
