@@ -17,7 +17,7 @@ curl -s -X POST http://127.0.0.1:4545/next
 
 Pick keys you can reach without leaving the home row and that your editor doesn't already use. The examples use ctrl-cmd-] and ctrl-cmd-[ in GUI editors, and F8 and F7 in terminal editors, because the terminal keeps cmd for itself. Bind them in insert mode too where the editor has modes, so you can press next mid-sentence while typing.
 
-Vim and Neovim are tested against a running Crabstick. The others follow each editor's documentation.
+Vim and Neovim are tested against a running Crabstick, and Zed against hosted Crabstick. The others follow each editor's documentation.
 
 The examples drive local Crabstick. For [hosted Crabstick](HOSTING.md), change `http://127.0.0.1:4545` to your hosted URL and send the token with each press. Set `CRABSTICK_TOKEN` in the environment your editor starts from, and add the header to each curl command:
 
@@ -69,6 +69,43 @@ Bind them in `~/.config/zed/keymap.json` (run `zed: open keymap`). Neither key i
 ```
 
 Each press is a Zed task, so `task: rerun` reruns the last Crabstick press, and Zed can briefly add a task tab to the terminal panel while curl runs.
+
+### Zed with hosted Crabstick
+
+Zed opened from the Dock doesn't see variables set in your shell profile, so keep the token in a file instead of `CRABSTICK_TOKEN`. Create the token as [HOSTING.md](HOSTING.md) describes and save it:
+
+```bash
+mkdir -p ~/.config/crabstick
+printf '%s' 'YOUR_TOKEN' > ~/.config/crabstick/token
+chmod 600 ~/.config/crabstick/token
+```
+
+Then use these tasks instead of the local ones, with your hosted URL in place of `crabstick.laravel.cloud`. `--max-time 3` stops a press from hanging if the network drops:
+
+```json
+[
+    {
+        "label": "Crabstick: next",
+        "command": "curl -s --max-time 3 -X POST -H \"Authorization: Bearer $(cat ~/.config/crabstick/token)\" https://crabstick.laravel.cloud/next",
+        "reveal": "never",
+        "hide": "always",
+        "show_summary": false,
+        "show_command": false,
+        "allow_concurrent_runs": true
+    },
+    {
+        "label": "Crabstick: back",
+        "command": "curl -s --max-time 3 -X POST -H \"Authorization: Bearer $(cat ~/.config/crabstick/token)\" https://crabstick.laravel.cloud/back",
+        "reveal": "never",
+        "hide": "always",
+        "show_summary": false,
+        "show_command": false,
+        "allow_concurrent_runs": true
+    }
+]
+```
+
+The keymap stays the same. Before recording, open your hosted Crabstick in the browser, sign in with the password, pick a script, and wait for the green dot that shows the page is listening for presses. If the app sleeps when idle, the first press after a long break can take a few seconds while it wakes, so open the page before you start.
 
 ## VS Code, Cursor and Windsurf
 
