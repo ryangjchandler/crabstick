@@ -8,6 +8,8 @@ crabstick ~/videos/scripts
 
 Then open http://127.0.0.1:4545 and pick a script. [INSTALL.md](INSTALL.md) covers getting it running, [EDITORS.md](EDITORS.md) sets up the keys in your editor, and [SPEC.md](SPEC.md) defines the script format.
 
+Crabstick can also run online, on Laravel Cloud or any Node host. Hosted mode keeps scripts in MySQL as projects of scripts, behind a password, with an MCP server so an agent can write and edit them. [HOSTING.md](HOSTING.md) covers it.
+
 ## How it reads
 
 - Narration is large white text.
@@ -28,4 +30,4 @@ When the Crabstick window has focus, use →, ↓, Space, Page Down or j for nex
 
 ## How it works
 
-`server.js` is a Node server with no dependencies, listening on 127.0.0.1 only. It lists and serves the scripts, refusing paths outside the scripts folder. A `POST` to `/next`, `/back`, `/first`, `/bigger` or `/smaller` is pushed straight to every open page over server-sent events. The page in `public/` parses the Markdown in the browser.
+`server.js` is a Node server. In local mode it listens on 127.0.0.1 only and reads the scripts folder, refusing paths outside it. In hosted mode it reads MySQL through `mysql2`, its one dependency, and adds the password page and the MCP server at `/mcp`. A `POST` to `/next`, `/back`, `/first`, `/bigger` or `/smaller` is pushed straight to every open page over server-sent events. The page in `public/` parses the Markdown in the browser.

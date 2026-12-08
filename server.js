@@ -1,99 +1,142 @@
 #!/usr/bin/env node
-// Crabstick: a local teleprompter for recording scripts. Usage: crabstick <scripts folder>
-// Serves the page on http://127.0.0.1:4545 (or $CRABSTICK_PORT). POST /next, /back, /first,
-// /bigger or /smaller to drive every open page; see INSTALL.md for the Zed keybindings.
+// Crabstick: a teleprompter for recording coding screencasts, driven from your editor.
+// Run with no arguments for the usage. INSTALL.md covers local mode and HOSTING.md hosted mode.
 
 import { createServer } from 'node:http';
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, extname, join, relative, sep } from 'node:path';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const folder = process.argv[2];
-if (!folder || !existsSync(folder) || !statSync(folder).isDirectory()) {
-    console.error('Usage: crabstick <scripts folder>');
+import { passwordAuth } from './src/auth.js';
+import { databaseConfigured, openDatabase } from './src/db.js';
+import { folderStore } from './src/folder.js';
+import { mcpServer } from './src/mcp.js';
+
+const root = dirname(fileURLToPath(import.meta.url));
+const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+const usage = `Usage:
+  crabstick <folder>          Read the scripts in a folder, on this machine only
+  crabstick                   Hosted mode: read scripts from MySQL, behind CRABSTICK_PASSWORD
+  crabstick token             Create the token for the MCP server and editor keys, replacing the old one
+  crabstick import <folder>   Copy a folder's scripts into MySQL, one project per group
+  crabstick migrate           Create the MySQL tables, which hosted mode also does when it starts`;
+
+const [command, ...rest] = process.argv.slice(2);
+const isFolder = (path) => Boolean(path) && existsSync(path) && statSync(path).isDirectory();
+const fail = (message) => {
+    console.error(message);
     process.exit(1);
+};
+
+if (['help', '-h', '--help'].includes(command)) {
+    console.log(usage);
+    process.exit(0);
 }
 
-const scripts = realpathSync(folder);
-const publicDir = join(dirname(fileURLToPath(import.meta.url)), 'public');
-const port = Number(process.env.CRABSTICK_PORT ?? 4545);
+if (['token', 'import', 'migrate'].includes(command)) {
+    if (!databaseConfigured()) fail('Set DATABASE_URL, or DB_HOST and the other DB_ variables, to use the database.');
+    if (command === 'import' && !isFolder(rest[0])) fail('Usage: crabstick import <folder>');
+    const db = await openDatabase();
+    try {
+        await db.migrate();
+        if (command === 'migrate') console.log('The tables are ready.');
+        if (command === 'token') {
+            console.log(await db.createToken());
+            console.error('This is the only time Crabstick shows this token, and any older token stops working.');
+        }
+        if (command === 'import') {
+            for (const item of await db.importFolder(rest[0])) console.log(`${item.project}: ${item.scripts} scripts (${item.name})`);
+        }
+    } finally {
+        await db.close();
+    }
+    process.exit(0);
+}
+
+const hosted = !command;
+if (command && !isFolder(command)) fail(usage);
+if (hosted && !databaseConfigured()) fail(usage);
+if (hosted && !process.env.CRABSTICK_PASSWORD) fail('Set CRABSTICK_PASSWORD before starting hosted mode.');
+
+const db = hosted ? await openDatabase() : null;
+if (db) await db.migrate();
+const store = hosted ? db.store : folderStore(command);
+const auth = hosted ? passwordAuth(process.env.CRABSTICK_PASSWORD) : null;
+const mcp = hosted ? mcpServer(db, { version, spec: readFileSync(join(root, 'SPEC.md'), 'utf8') }) : null;
+
 const actions = ['next', 'back', 'first', 'bigger', 'smaller'];
 const pages = new Set();
+const assets = { '/crabstick.css': 'crabstick.css', '/crabstick.js': 'crabstick.js' };
+const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' };
+const file = (name) => readFileSync(join(root, 'public', name), 'utf8');
 
-// Group labels and order from the folder's README.md (see SPEC.md): a link to a subfolder's
-// README.md is named by its link text, and a link to a script by the "## " heading above it.
-function readmeLabels() {
-    const readme = join(scripts, 'README.md');
-    const labels = new Map();
-    if (!existsSync(readme)) return labels;
-
-    let heading = null;
-    for (const match of readFileSync(readme, 'utf8').matchAll(/^## (?:\d+\. )?(.+)$|\[([^\]]+)\]\(([^)\s]+\.md)\)/gm)) {
-        if (match[1]) {
-            heading = match[1].trim();
-            continue;
-        }
-        const group = dirname(match[3]);
-        const label = basename(match[3]) === 'README.md' ? match[2].replace(/`/g, '') : heading;
-        if (group === '.' || group.startsWith('..') || /^[a-z]+:/i.test(match[3]) || !label || labels.has(group)) continue;
-        labels.set(group, label);
-    }
-    return labels;
-}
-
-function listScripts() {
-    const labels = readmeLabels();
-    const order = [...labels.keys()];
-    const groups = new Map();
-
-    for (const path of readdirSync(scripts, { recursive: true })) {
-        if (extname(path) !== '.md' || basename(path) === 'README.md') continue;
-        const relativePath = path.split(sep).join('/');
-        const group = dirname(relativePath);
-        const head = readFileSync(join(scripts, path), 'utf8').split('\n').slice(0, 12).join('\n');
-
-        if (!groups.has(group)) {
-            const name = basename(group === '.' ? scripts : group).replace(/^\d+-/, '').replace(/-/g, ' ');
-            groups.set(group, {
-                folder: group,
-                label: labels.get(group) ?? name.replace(/\b\w/g, (c) => c.toUpperCase()),
-                scripts: [],
-            });
-        }
-        groups.get(group).scripts.push({
-            path: relativePath,
-            title: head.match(/^# (.+)$/m)?.[1].trim() ?? basename(path, '.md'),
-            length: head.match(/\*\*Length:\*\* (.+)$/m)?.[1].trim() ?? null,
-        });
-    }
-
-    const rank = (group) => (order.includes(group.folder) ? order.indexOf(group.folder) : Infinity);
-    return [...groups.values()]
-        .sort((a, b) => rank(a) - rank(b) || a.folder.localeCompare(b.folder))
-        .map((group) => ({ ...group, scripts: group.scripts.sort((a, b) => a.path.localeCompare(b.path)) }));
-}
-
-// Only Markdown files inside the scripts folder, after resolving symlinks and "..".
-function scriptFile(path) {
-    try {
-        const file = realpathSync(join(scripts, path ?? ''));
-        return !relative(scripts, file).startsWith('..') && file !== scripts && extname(file) === '.md' ? file : null;
-    } catch {
-        return null;
-    }
-}
-
-function send(response, status, body, type = 'application/json') {
-    response.writeHead(status, { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-store' });
+function send(response, status, body, type = 'application/json', headers = {}) {
+    response.writeHead(status, { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-store', ...headers });
     response.end(type === 'application/json' ? JSON.stringify(body) : body);
 }
 
-const assets = { '/': 'index.html', '/crabstick.css': 'crabstick.css', '/crabstick.js': 'crabstick.js' };
-const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' };
+const redirect = (response, location, headers = {}) => {
+    response.writeHead(303, { Location: location, 'Cache-Control': 'no-store', ...headers });
+    response.end();
+};
 
-createServer((request, response) => {
+function readBody(request, limit = 2_000_000) {
+    return new Promise((resolve, reject) => {
+        let body = '';
+        request.setEncoding('utf8');
+        request.on('data', (chunk) => {
+            body += chunk;
+            if (body.length > limit) reject(Object.assign(new Error('Too large'), { status: 413 }));
+        });
+        request.on('end', () => resolve(body));
+        request.on('error', reject);
+    });
+}
+
+const bearer = (request) => request.headers.authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
+
+async function handle(request, response) {
     const url = new URL(request.url, 'http://localhost');
-    const action = url.pathname.slice(1);
+    const path = url.pathname;
+    const action = path.slice(1);
+
+    if (path === '/up') return send(response, 200, { ok: true });
+    if (assets[path]) return send(response, 200, file(assets[path]), types[extname(path)]);
+
+    if (hosted && path === '/login') {
+        if (request.method !== 'POST') return send(response, 200, file('login.html').replace('<!--error-->', url.searchParams.has('wrong') ? '<p class="wrong">That isn’t the password.</p>' : ''), 'text/html');
+        const password = new URLSearchParams(await readBody(request, 10_000)).get('password');
+        if (!auth.checkPassword(password)) {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            return redirect(response, '/login?wrong');
+        }
+        return redirect(response, '/', { 'Set-Cookie': auth.sessionCookie(request.headers['x-forwarded-proto'] === 'https') });
+    }
+
+    if (hosted && path === '/logout') return redirect(response, '/login', { 'Set-Cookie': auth.clearCookie() });
+
+    if (hosted && path === '/mcp') {
+        if (!(await db.checkToken(bearer(request)))) return send(response, 401, { error: 'Send the token from `crabstick token` as a Bearer token.' }, 'application/json', { 'WWW-Authenticate': 'Bearer' });
+        if (request.method !== 'POST') return send(response, 405, { error: 'This MCP server only takes POST.' }, 'application/json', { Allow: 'POST' });
+        let message;
+        try {
+            message = JSON.parse(await readBody(request));
+        } catch {
+            return send(response, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'The body isn’t JSON.' } });
+        }
+        const reply = await mcp(message);
+        if (!reply) {
+            response.writeHead(202);
+            return response.end();
+        }
+        return send(response, 200, reply);
+    }
+
+    // Hosted mode lets in a signed-in browser, or an editor key with the token.
+    const allowed = !hosted
+        || auth.hasSession(request)
+        || (actions.includes(action) && (await db.checkToken(bearer(request))));
+    if (!allowed) return path === '/' ? redirect(response, '/login') : send(response, 401, { error: 'Sign in first.' });
 
     if (actions.includes(action)) {
         if (request.method !== 'POST') return send(response, 405, { error: 'Use POST' });
@@ -102,26 +145,42 @@ createServer((request, response) => {
     }
 
     // Each open page listens here, so a press reaches it straight away.
-    if (url.pathname === '/api/events') {
-        response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+    if (path === '/api/events') {
+        response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
         response.write(': connected\n\n');
         pages.add(response);
         request.on('close', () => pages.delete(response));
         return;
     }
 
-    if (url.pathname === '/api/scripts') return send(response, 200, listScripts());
+    if (path === '/api/scripts') return send(response, 200, await store.groups());
 
-    if (url.pathname === '/api/script') {
-        const file = scriptFile(url.searchParams.get('path'));
-        return file ? send(response, 200, readFileSync(file, 'utf8'), 'text/markdown') : send(response, 404, { error: 'Script not found' });
+    if (path === '/api/script') {
+        const markdown = await store.read(url.searchParams.get('path'));
+        return markdown === null ? send(response, 404, { error: 'Script not found' }) : send(response, 200, markdown, 'text/markdown');
     }
 
-    const asset = assets[url.pathname];
-    if (asset) return send(response, 200, readFileSync(join(publicDir, asset), 'utf8'), types[extname(asset)]);
+    if (path === '/') return send(response, 200, file('index.html'), 'text/html');
 
     send(response, 404, { error: 'Not found' });
-}).listen(port, '127.0.0.1', () => {
-    console.log(`Crabstick is reading ${scripts}`);
-    console.log(`Open http://127.0.0.1:${port}`);
+}
+
+// Proxies close quiet connections, so the event streams get a comment every 25 seconds.
+setInterval(() => pages.forEach((page) => page.write(': ping\n\n')), 25_000).unref();
+
+const server = createServer((request, response) => {
+    handle(request, response).catch((error) => {
+        console.error(error);
+        if (!response.headersSent) send(response, error.status ?? 500, { error: error.status ? error.message : 'Something went wrong' });
+        else response.end();
+    });
 });
+
+// Hosted mode listens on every interface on $PORT, as Laravel Cloud expects; local mode only on this machine.
+const port = Number((hosted ? process.env.PORT : null) ?? process.env.CRABSTICK_PORT ?? 4545);
+const listening = () => {
+    console.log(hosted ? 'Crabstick is reading scripts from MySQL' : `Crabstick is reading ${store.description}`);
+    console.log(hosted ? `Listening on port ${port}` : `Open http://127.0.0.1:${port}`);
+};
+if (hosted) server.listen(port, listening);
+else server.listen(port, '127.0.0.1', listening);

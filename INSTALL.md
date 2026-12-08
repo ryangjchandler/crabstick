@@ -1,14 +1,15 @@
 # Installing Crabstick
 
-Crabstick needs Node.js 20 or newer and a browser. It has no dependencies to install.
+Crabstick needs Node.js 20 or newer and a browser. Its one dependency, `mysql2`, is only used in [hosted mode](HOSTING.md).
 
 ## Get it
 
-Clone the repository and link the `crabstick` command onto your PATH:
+Clone the repository, install it, and link the `crabstick` command onto your PATH:
 
 ```bash
 git clone https://github.com/ryangjchandler/crabstick.git
 cd crabstick
+npm install
 npm link
 ```
 

@@ -38,6 +38,8 @@ Rust wants a main function, so that's next.
 
 ## Files and folders
 
+This section is for local mode, which reads a folder. In [hosted mode](HOSTING.md), scripts live in projects instead: each project is a group, its position and slug replace the folder's order and name, and a script's address is `#/<project>/<script>`. Everything from Title onwards applies to both.
+
 - A script is a UTF-8 file ending in `.md`, at any depth inside the folder Crabstick is started with. Line endings can be LF or CRLF.
 - Files named `README.md` are never scripts.
 - Scripts are grouped by the folder they're in and sorted by path within it, so number them to set their order: `01-structs.md`, `02-enums.md`.

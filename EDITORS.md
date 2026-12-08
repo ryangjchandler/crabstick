@@ -19,6 +19,14 @@ Pick keys you can reach without leaving the home row and that your editor doesn'
 
 Vim and Neovim are tested against a running Crabstick. The others follow each editor's documentation.
 
+The examples drive local Crabstick. For [hosted Crabstick](HOSTING.md), change `http://127.0.0.1:4545` to your hosted URL and send the token with each press. Set `CRABSTICK_TOKEN` in the environment your editor starts from, and add the header to each curl command:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $CRABSTICK_TOKEN" https://<your-crabstick>/next
+```
+
+In Neovim, add `'-H', 'Authorization: Bearer ' .. vim.env.CRABSTICK_TOKEN` to the list passed to `vim.system`, and in Vim, `'-H', 'Authorization: Bearer ' . $CRABSTICK_TOKEN` to the list passed to `job_start`. In Sublime Text, pass `headers={"Authorization": "Bearer " + os.environ["CRABSTICK_TOKEN"]}` to `urllib.request.Request`, with `import os` at the top.
+
 ## Zed
 
 Add two tasks to `~/.config/zed/tasks.json` (run `zed: open tasks`). `reveal: never` and `hide: always` keep the terminal out of the way:

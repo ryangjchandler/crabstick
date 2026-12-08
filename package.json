@@ -1,6 +1,6 @@
 {
     "name": "crabstick",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "A teleprompter for recording coding screencasts, driven from your editor",
     "type": "module",
     "bin": {
@@ -8,5 +8,11 @@
     },
     "engines": {
         "node": ">=20"
+    },
+    "scripts": {
+        "start": "node server.js"
+    },
+    "dependencies": {
+        "mysql2": "^3.26.1"
     }
 }

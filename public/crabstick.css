@@ -212,3 +212,13 @@ figcaption {
 .group a.last { color: var(--type); font-weight: 600; }
 .group .meta { margin-left: 0.5em; white-space: nowrap; font-size: 13px; color: var(--muted); }
 .message { color: var(--delete); }
+
+/* Password page in hosted mode */
+
+.login { display: grid; place-items: center; min-height: 100vh; font-size: 18px; }
+.login form { display: grid; gap: 14px; width: min(340px, 90vw); }
+.login h1 { margin: 0 0 6px; font-size: 26px; }
+.login input, .login button { padding: 0.65em 0.8em; border-radius: 8px; font: inherit; }
+.login input { border: 1px solid #2a2f39; background: #161a21; color: var(--text); }
+.login button { border: 0; background: var(--type); color: #111; font-weight: 700; cursor: pointer; }
+.login .wrong { margin: 0; color: var(--delete); }

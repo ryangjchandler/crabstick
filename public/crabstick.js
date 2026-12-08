@@ -8,6 +8,13 @@ const store = {
 let script = null; // { path, beats: [elements] }
 let beat = 0;
 
+// Hosted mode answers 401 once the session runs out, so go back to the password page.
+async function api(url) {
+    const response = await fetch(url);
+    if (response.status === 401) location.href = '/login';
+    return response;
+}
+
 // Markdown -------------------------------------------------------------------
 
 const escape = (text) => text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -123,7 +130,7 @@ function renderHeader(header) {
 }
 
 async function showScript(path) {
-    const response = await fetch(`/api/script?path=${encodeURIComponent(path)}`);
+    const response = await api(`/api/script?path=${encodeURIComponent(path)}`);
     if (!response.ok) return showPicker(`Couldn't open ${path}.`);
     const parsed = parse(await response.text());
     script = { path, beats: toBeats(parsed.blocks) };
@@ -171,7 +178,7 @@ async function showPicker(message = '') {
     bar.querySelector('.title').textContent = 'Pick a script';
     bar.querySelector('.count').textContent = '';
 
-    const groups = await (await fetch('/api/scripts')).json();
+    const groups = await (await api('/api/scripts')).json();
     const last = store.get('last', null);
     app.innerHTML = (message ? `<p class="message">${escape(message)}</p>` : '')
         + `<input class="filter" type="search" placeholder="Filter scripts" autofocus>`
