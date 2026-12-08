@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Usage: ./crabstick <scripts folder>
+# Serves Crabstick on http://127.0.0.1:4545 (or $CRABSTICK_PORT) for the Markdown scripts in that folder.
+set -euo pipefail
+
+if [[ $# -ne 1 || ! -d $1 ]]; then
+    echo "Usage: $0 <scripts folder>" >&2
+    exit 1
+fi
+
+port="${CRABSTICK_PORT:-4545}"
+scripts="$(cd "$1" && pwd)"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+echo "Crabstick is reading $scripts"
+echo "Open http://127.0.0.1:$port"
+CRABSTICK_SCRIPTS="$scripts" exec php -S "127.0.0.1:$port" "$here/server.php"
