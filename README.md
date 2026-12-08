@@ -6,7 +6,7 @@ A teleprompter for recording coding screencasts in one take, reading the narrati
 crabstick ~/videos/scripts
 ```
 
-Then open http://127.0.0.1:4545 and pick a script. [INSTALL.md](INSTALL.md) covers getting it running, [SERVERS.md](SERVERS.md) sets up the keys in your editor, and [SPEC.md](SPEC.md) defines the script format.
+Then open http://127.0.0.1:4545 and pick a script. [INSTALL.md](INSTALL.md) covers getting it running, [EDITORS.md](EDITORS.md) sets up the keys in your editor, and [SPEC.md](SPEC.md) defines the script format.
 
 ## How it reads
 
@@ -22,7 +22,7 @@ Crabstick remembers where you got to in each script, so a reload or a second tak
 
 ## Controls
 
-From your editor, a key sends `next` or `back` to Crabstick; see [SERVERS.md](SERVERS.md). The dot at the top right of the page turns green when the page is connected.
+From your editor, a key sends `next` or `back` to Crabstick; see [EDITORS.md](EDITORS.md). The dot at the top right of the page turns green when the page is connected.
 
 When the Crabstick window has focus, use →, ↓, Space, Page Down or j for next and ←, ↑, Page Up or k for back. Home goes to the start, + and − change the text size, and Esc goes back to the script list. Clicking a beat jumps to it, and typing in the list's filter box narrows it down.
 

@@ -34,7 +34,7 @@ CRABSTICK_PORT=4600 crabstick ~/videos/scripts
 
 ## Set up your editor
 
-Follow [SERVERS.md](SERVERS.md) to bind next and back to keys in your editor. To check the server without an editor, send a command with curl; the reply says how many pages received it:
+Follow [EDITORS.md](EDITORS.md) to bind next and back to keys in your editor. To check the server without an editor, send a command with curl; the reply says how many pages received it:
 
 ```bash
 curl -s -X POST http://127.0.0.1:4545/next
