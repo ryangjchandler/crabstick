@@ -152,9 +152,17 @@ function setBeat(index, behavior = 'smooth') {
     bar.querySelector('.progress div').style.width = `${((beat + 1) / script.beats.length) * 100}%`;
 
     const section = app.querySelector(`[data-beat="${beat}"]`);
-    const top = beat === 0 ? 0 : section.getBoundingClientRect().top + window.scrollY - window.innerHeight * 0.14;
-    window.scrollTo({ top, behavior });
+    scrollToY(beat === 0 ? 0 : section.getBoundingClientRect().top + window.scrollY - window.innerHeight * 0.14, behavior);
 }
+
+// Where the page is scrolling to, so quick presses during a smooth scroll measure from where it will land.
+let scrollTarget = null;
+function scrollToY(top, behavior = 'smooth') {
+    scrollTarget = Math.max(0, Math.min(top, document.documentElement.scrollHeight - window.innerHeight));
+    window.scrollTo({ top: scrollTarget, behavior });
+}
+window.addEventListener('scrollend', () => { scrollTarget = null; });
+window.addEventListener('wheel', () => { scrollTarget = null; }, { passive: true });
 
 async function showPicker(message = '') {
     script = null;
@@ -210,12 +218,13 @@ function run(action) {
     if (action === 'first') return setBeat(0);
 
     // A beat taller than the window scrolls through before moving on.
+    const y = scrollTarget ?? window.scrollY;
     const rect = app.querySelector(`[data-beat="${beat}"]`).getBoundingClientRect();
+    const top = rect.top + window.scrollY - y;
+    const bottom = rect.bottom + window.scrollY - y;
     const step = window.innerHeight * 0.6;
-    if (action === 'next' && rect.bottom > window.innerHeight - 40) return window.scrollBy({ top: step, behavior: 'smooth' });
-    if (action === 'back' && rect.top < window.innerHeight * 0.14 - 10) {
-        return window.scrollBy({ top: Math.max(-step, rect.top - window.innerHeight * 0.14), behavior: 'smooth' });
-    }
+    if (action === 'next' && bottom > window.innerHeight - 40) return scrollToY(y + step);
+    if (action === 'back' && top < window.innerHeight * 0.14 - 10) return scrollToY(y + Math.max(-step, top - window.innerHeight * 0.14));
     setBeat(action === 'next' ? beat + 1 : beat - 1);
 }
 
@@ -238,28 +247,18 @@ app.addEventListener('click', (event) => {
     if (section && script) setBeat(Number(section.dataset.beat));
 });
 
-// Commands from the Zed keybindings arrive through the server, so the editor keeps focus.
-let seq = null;
+// Presses from the editor arrive through the server as events, so the editor keeps focus.
 function link(state, title) {
     const dot = bar.querySelector('.link');
     dot.className = `link ${state}`;
     dot.title = title;
 }
 
-async function poll() {
-    try {
-        const response = await fetch(`/api/commands?after=${seq ?? 0}`);
-        const data = await response.json();
-        if (seq !== null && data.seq >= seq) data.commands.forEach((command) => run(command.action));
-        seq = data.seq;
-        link('up', 'Remote control: connected');
-    } catch {
-        link('down', 'Remote control: the server isn’t running');
-    }
-    setTimeout(poll, 120);
-}
+const events = new EventSource('/api/events');
+events.onopen = () => link('up', 'Remote control: connected');
+events.onerror = () => link('down', 'Remote control: the server isn’t running');
+events.onmessage = (event) => run(event.data);
 
 setFontSize(store.get('fontSize', 28));
 window.addEventListener('hashchange', route);
 route();
-poll();

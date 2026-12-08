@@ -1,0 +1,12 @@
+{
+    "name": "crabstick",
+    "version": "0.1.0",
+    "description": "A teleprompter for recording coding screencasts, driven from your editor",
+    "type": "module",
+    "bin": {
+        "crabstick": "server.js"
+    },
+    "engines": {
+        "node": ">=20"
+    }
+}
