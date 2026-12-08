@@ -10,7 +10,7 @@ crabstick ~/videos/scripts
 
 Then open http://127.0.0.1:4545 and pick a script. [INSTALL.md](INSTALL.md) covers getting it running, [EDITORS.md](EDITORS.md) sets up the keys in your editor, and [SPEC.md](SPEC.md) defines the script format.
 
-Crabstick can also run online, on Laravel Cloud or any Node host. Hosted mode keeps scripts in MySQL as projects of scripts, behind a password, with an MCP server so an agent can write and edit them. [HOSTING.md](HOSTING.md) covers it.
+Crabstick can also run online, on Laravel Cloud or any Node host. Hosted mode keeps scripts in MySQL, grouped into projects and modules, behind a password, with an MCP server so an agent can write and edit them. [HOSTING.md](HOSTING.md) covers it.
 
 ## How it reads
 

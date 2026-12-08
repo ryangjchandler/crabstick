@@ -18,7 +18,8 @@ const usage = `Usage:
   crabstick <folder>          Read the scripts in a folder, on this machine only
   crabstick                   Hosted mode: read scripts from MySQL, behind CRABSTICK_PASSWORD
   crabstick token             Create the token for the MCP server and editor keys, replacing the old one
-  crabstick import <folder>   Copy a folder's scripts into MySQL, one project per group
+  crabstick import <folder> <project name>
+                              Copy a folder's scripts into one project in MySQL, one module per subfolder
   crabstick migrate           Create the MySQL tables, which hosted mode also does when it starts`;
 
 const [command, ...rest] = process.argv.slice(2);
@@ -35,7 +36,7 @@ if (['help', '-h', '--help'].includes(command)) {
 
 if (['token', 'import', 'migrate'].includes(command)) {
     if (!databaseConfigured()) fail('Set DATABASE_URL, or DB_HOST and the other DB_ variables, to use the database.');
-    if (command === 'import' && !isFolder(rest[0])) fail('Usage: crabstick import <folder>');
+    if (command === 'import' && (!isFolder(rest[0]) || !rest[1])) fail('Usage: crabstick import <folder> <project name>');
     const db = await openDatabase();
     try {
         await db.migrate();
@@ -45,7 +46,9 @@ if (['token', 'import', 'migrate'].includes(command)) {
             console.error('This is the only time Crabstick shows this token, and any older token stops working.');
         }
         if (command === 'import') {
-            for (const item of await db.importFolder(rest[0])) console.log(`${item.project}: ${item.scripts} scripts (${item.name})`);
+            const result = await db.importFolder(rest[0], rest.slice(1).join(' '));
+            console.log(`Project ${result.project}:`);
+            for (const group of result.groups) console.log(`  ${group.module ?? '(no module)'}: ${group.scripts} scripts`);
         }
     } finally {
         await db.close();

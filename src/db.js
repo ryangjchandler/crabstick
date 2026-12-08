@@ -1,4 +1,5 @@
-// Hosted storage in MySQL: projects, each with many scripts, plus the token for the MCP server and
+// Hosted storage in MySQL: projects, each with many modules and scripts, where a script sits in one of
+// its project's modules or directly in the project, plus the token for the MCP server and
 // editor keys. Connects with DATABASE_URL, or the DB_HOST, DB_PORT, DB_DATABASE, DB_USERNAME and
 // DB_PASSWORD variables Laravel Cloud sets for an attached database.
 
@@ -21,6 +22,17 @@ const schema = [
         position INT NOT NULL DEFAULT 0,
         created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS modules (
+        id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        project_id BIGINT UNSIGNED NOT NULL,
+        slug VARCHAR(191) NOT NULL,
+        name VARCHAR(255) NOT NULL,
+        position INT NOT NULL DEFAULT 0,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY modules_project_slug (project_id, slug),
+        CONSTRAINT modules_project FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     `CREATE TABLE IF NOT EXISTS scripts (
         id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -116,6 +128,19 @@ export async function openDatabase() {
         return { project, script: row };
     }
 
+    async function findModule(project, moduleSlug) {
+        const [row] = await query('SELECT * FROM modules WHERE project_id = ? AND slug = ?', [project.id, moduleSlug]);
+        if (!row) throw new UserError(`There's no module "${moduleSlug}" in "${project.slug}". list_modules shows them.`);
+        return row;
+    }
+
+    // A script's module: undefined leaves it unchanged, an empty string takes the script out of its module.
+    async function moduleFor(project, args) {
+        if (args.module === undefined || args.module === null) return undefined;
+        if (args.module === '') return null;
+        return (await findModule(project, text(args, 'module'))).id;
+    }
+
     const nextPosition = async (sql, params) => ((await query(sql, params))[0].position ?? 0) + 1;
 
     const db = {
@@ -123,6 +148,13 @@ export async function openDatabase() {
 
         async migrate() {
             for (const statement of schema) await query(statement);
+            // Databases created before modules existed get the column here too, so there's one path for both.
+            const [{ count }] = await query(`SELECT COUNT(*) AS count FROM information_schema.columns
+                WHERE table_schema = DATABASE() AND table_name = 'scripts' AND column_name = 'module_id'`);
+            if (!count) {
+                await query(`ALTER TABLE scripts ADD COLUMN module_id BIGINT UNSIGNED NULL AFTER project_id,
+                    ADD CONSTRAINT scripts_module FOREIGN KEY (module_id) REFERENCES modules (id) ON DELETE SET NULL`);
+            }
         },
 
         // A new token replaces the old one, so only the latest works.
@@ -139,20 +171,23 @@ export async function openDatabase() {
             return result.affectedRows > 0;
         },
 
-        // The page reads projects as groups, the same shape as a folder of scripts.
+        // The page reads each module as a group, with its project's name, the same shape as a folder of
+        // scripts. A project's scripts outside any module come first, in a group with no label.
         store: {
             async groups() {
                 const projects = await query('SELECT id, slug, name FROM projects ORDER BY position, slug');
-                const scripts = await query('SELECT project_id, slug, title, length FROM scripts ORDER BY position, slug');
-                return projects
-                    .map((project) => ({
-                        folder: project.slug,
-                        label: project.name,
+                const modules = await query('SELECT id, project_id, slug, name FROM modules ORDER BY position, slug');
+                const scripts = await query('SELECT project_id, module_id, slug, title, length FROM scripts ORDER BY position, slug');
+                return projects.flatMap((project) => [{ id: null, slug: null, name: '' }, ...modules.filter((module) => module.project_id === project.id)]
+                    .map((module) => ({
+                        folder: module.slug ? `${project.slug}/${module.slug}` : project.slug,
+                        project: project.name,
+                        label: module.name,
                         scripts: scripts
-                            .filter((script) => script.project_id === project.id)
+                            .filter((script) => script.project_id === project.id && script.module_id === module.id)
                             .map((script) => ({ path: `${project.slug}/${script.slug}`, title: script.title, length: script.length })),
                     }))
-                    .filter((group) => group.scripts.length);
+                    .filter((group) => group.scripts.length));
             },
             async read(path) {
                 const [projectSlug, scriptSlug, ...rest] = String(path ?? '').split('/');
@@ -166,9 +201,10 @@ export async function openDatabase() {
         },
 
         async listProjects() {
-            return query(`SELECT p.slug, p.name, p.position, COUNT(s.id) AS scripts, p.updated_at
-                FROM projects p LEFT JOIN scripts s ON s.project_id = p.id
-                GROUP BY p.id ORDER BY p.position, p.slug`);
+            return query(`SELECT p.slug, p.name, p.position,
+                    (SELECT COUNT(*) FROM modules m WHERE m.project_id = p.id) AS modules,
+                    (SELECT COUNT(*) FROM scripts s WHERE s.project_id = p.id) AS scripts, p.updated_at
+                FROM projects p ORDER BY p.position, p.slug`);
         },
 
         async createProject(args) {
@@ -197,9 +233,59 @@ export async function openDatabase() {
             return { deleted: project.slug, scripts_deleted: count };
         },
 
+        async listModules(args) {
+            const project = await findProject(text(args, 'project'));
+            return query(`SELECT m.slug, m.name, m.position, COUNT(s.id) AS scripts, m.updated_at
+                FROM modules m LEFT JOIN scripts s ON s.module_id = m.id
+                WHERE m.project_id = ? GROUP BY m.id ORDER BY m.position, m.slug`, [project.id]);
+        },
+
+        async createModule(args) {
+            const project = await findProject(text(args, 'project'));
+            const name = text(args, 'name');
+            const moduleSlug = slug(text(args, 'slug', { required: false }) ?? slugify(name));
+            const at = position(args) ?? (await nextPosition('SELECT MAX(position) AS position FROM modules WHERE project_id = ?', [project.id]));
+            await write(
+                'INSERT INTO modules (project_id, slug, name, position) VALUES (?, ?, ?, ?)',
+                [project.id, moduleSlug, name, at],
+                `"${project.slug}" already has a module called "${moduleSlug}".`,
+            );
+            return { project: project.slug, slug: moduleSlug, name, position: at };
+        },
+
+        async updateModule(args) {
+            const project = await findProject(text(args, 'project'));
+            const module = await findModule(project, text(args, 'module'));
+            const changes = {
+                name: text(args, 'name', { required: false }) ?? module.name,
+                slug: slug(text(args, 'slug', { required: false }) ?? module.slug),
+                position: position(args) ?? module.position,
+            };
+            await write(
+                'UPDATE modules SET name = ?, slug = ?, position = ? WHERE id = ?',
+                [changes.name, changes.slug, changes.position, module.id],
+                `"${project.slug}" already has a module called "${changes.slug}".`,
+            );
+            return { project: project.slug, ...changes };
+        },
+
+        // The module's scripts stay in the project, outside any module.
+        async deleteModule(args) {
+            const project = await findProject(text(args, 'project'));
+            const module = await findModule(project, text(args, 'module'));
+            const [{ count }] = await query('SELECT COUNT(*) AS count FROM scripts WHERE module_id = ?', [module.id]);
+            await query('DELETE FROM modules WHERE id = ?', [module.id]);
+            return { deleted: `${project.slug}/${module.slug}`, scripts_kept_in_project: count };
+        },
+
+        // Ordered as the page shows them: scripts outside any module first, then each module in order.
         async listScripts(args) {
             const project = await findProject(text(args, 'project'));
-            return query('SELECT slug, title, length, position, updated_at FROM scripts WHERE project_id = ? ORDER BY position, slug', [project.id]);
+            const filter = args.module ? (await findModule(project, text(args, 'module'))).id : undefined;
+            return query(`SELECT s.slug, s.title, m.slug AS module, s.length, s.position, s.updated_at
+                FROM scripts s LEFT JOIN modules m ON m.id = s.module_id
+                WHERE s.project_id = ?${filter ? ' AND s.module_id = ?' : ''}
+                ORDER BY m.id IS NOT NULL, m.position, m.slug, s.position, s.slug`, filter ? [project.id, filter] : [project.id]);
         },
 
         async getScript(args) {
@@ -209,16 +295,19 @@ export async function openDatabase() {
 
         async createScript(args) {
             const project = await findProject(text(args, 'project'));
+            const moduleId = (await moduleFor(project, args)) ?? null;
             const content = text(args, 'content');
             const { title, length } = meta(content);
             const scriptSlug = slug(text(args, 'slug', { required: false }) ?? slugify(title));
-            const at = position(args) ?? (await nextPosition('SELECT MAX(position) AS position FROM scripts WHERE project_id = ?', [project.id]));
+            const at = position(args) ?? (await nextPosition(
+                'SELECT MAX(position) AS position FROM scripts WHERE project_id = ? AND module_id <=> ?', [project.id, moduleId],
+            ));
             await write(
-                'INSERT INTO scripts (project_id, slug, title, length, position, content) VALUES (?, ?, ?, ?, ?, ?)',
-                [project.id, scriptSlug, title, length, at, content],
+                'INSERT INTO scripts (project_id, module_id, slug, title, length, position, content) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                [project.id, moduleId, scriptSlug, title, length, at, content],
                 `"${project.slug}" already has a script called "${scriptSlug}". Pass another slug, or use update_script.`,
             );
-            return { project: project.slug, slug: scriptSlug, title, length, position: at };
+            return { project: project.slug, module: args.module || null, slug: scriptSlug, title, length, position: at };
         },
 
         async updateScript(args) {
@@ -226,16 +315,21 @@ export async function openDatabase() {
             const content = text(args, 'content', { required: false }) ?? script.content;
             const { title, length } = meta(content);
             const target = args.move_to_project ? await findProject(text(args, 'move_to_project')) : project;
+            const moved = target.id !== project.id;
+            // Modules belong to one project, so a moved script leaves its module unless it names one there.
+            const requested = await moduleFor(target, args);
+            const moduleId = requested !== undefined ? requested : moved ? null : script.module_id;
             const scriptSlug = slug(text(args, 'slug', { required: false }) ?? script.slug);
-            const at = position(args) ?? (target.id === project.id
+            const at = position(args) ?? (!moved && moduleId === script.module_id
                 ? script.position
-                : await nextPosition('SELECT MAX(position) AS position FROM scripts WHERE project_id = ?', [target.id]));
+                : await nextPosition('SELECT MAX(position) AS position FROM scripts WHERE project_id = ? AND module_id <=> ?', [target.id, moduleId]));
             await write(
-                'UPDATE scripts SET project_id = ?, slug = ?, title = ?, length = ?, position = ?, content = ? WHERE id = ?',
-                [target.id, scriptSlug, title, length, at, content, script.id],
+                'UPDATE scripts SET project_id = ?, module_id = ?, slug = ?, title = ?, length = ?, position = ?, content = ? WHERE id = ?',
+                [target.id, moduleId, scriptSlug, title, length, at, content, script.id],
                 `"${target.slug}" already has a script called "${scriptSlug}".`,
             );
-            return { project: target.slug, slug: scriptSlug, title, length, position: at };
+            const [module] = moduleId ? await query('SELECT slug FROM modules WHERE id = ?', [moduleId]) : [];
+            return { project: target.slug, module: module?.slug ?? null, slug: scriptSlug, title, length, position: at };
         },
 
         async deleteScript(args) {
@@ -244,31 +338,54 @@ export async function openDatabase() {
             return { deleted: `${project.slug}/${script.slug}` };
         },
 
-        // Copies a folder into the database: each group becomes a project, in the folder's order.
-        // Projects and scripts with the same slugs are updated, so importing again refreshes them.
-        async importFolder(folder) {
+        // Copies a folder into one project: each subfolder group becomes a module, in the folder's order,
+        // and scripts at the top of the folder sit outside any module. Modules and scripts with the same
+        // slugs are updated, so importing again refreshes them.
+        async importFolder(folder, name) {
             const source = folderStore(folder);
-            const summary = [];
+            const projectSlug = slug(slugify(name));
+            await query(
+                'INSERT INTO projects (slug, name, position) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE name = VALUES(name)',
+                [projectSlug, name, await nextPosition('SELECT MAX(position) AS position FROM projects')],
+            );
+            const project = await findProject(projectSlug);
             const groups = await source.groups();
+
+            // A script's slug is its file name; a file name used in two folders gets its folder in front.
+            const uses = new Map();
+            for (const group of groups) {
+                for (const item of group.scripts) {
+                    const base = slugify(item.path.split('/').pop());
+                    uses.set(base, (uses.get(base) ?? 0) + 1);
+                }
+            }
+
+            const summary = [];
             for (const [index, group] of groups.entries()) {
-                const projectSlug = slugify(group.folder === '.' ? source.description.split(/[\\/]/).pop() : group.folder.split('/').pop());
-                await query(
-                    'INSERT INTO projects (slug, name, position) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE name = VALUES(name), position = VALUES(position)',
-                    [projectSlug, group.label, index + 1],
-                );
-                const project = await findProject(projectSlug);
+                let moduleId = null;
+                if (group.folder !== '.') {
+                    const moduleSlug = slugify(group.folder.split('/').pop());
+                    await query(
+                        'INSERT INTO modules (project_id, slug, name, position) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE name = VALUES(name), position = VALUES(position)',
+                        [project.id, moduleSlug, group.label, index + 1],
+                    );
+                    moduleId = (await findModule(project, moduleSlug)).id;
+                }
                 for (const [scriptIndex, item] of group.scripts.entries()) {
+                    const base = slugify(item.path.split('/').pop());
+                    const scriptSlug = uses.get(base) > 1 && group.folder !== '.' ? slugify(`${group.folder.split('/').pop()}-${base}`) : base;
                     const content = await source.read(item.path);
                     const found = scriptMeta(content);
                     await query(
-                        `INSERT INTO scripts (project_id, slug, title, length, position, content) VALUES (?, ?, ?, ?, ?, ?)
-                        ON DUPLICATE KEY UPDATE title = VALUES(title), length = VALUES(length), position = VALUES(position), content = VALUES(content)`,
-                        [project.id, slugify(item.path.split('/').pop()), found.title ?? item.title, found.length, scriptIndex + 1, content],
+                        `INSERT INTO scripts (project_id, module_id, slug, title, length, position, content) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON DUPLICATE KEY UPDATE module_id = VALUES(module_id), title = VALUES(title), length = VALUES(length),
+                            position = VALUES(position), content = VALUES(content)`,
+                        [project.id, moduleId, scriptSlug, found.title ?? item.title, found.length, scriptIndex + 1, content],
                     );
                 }
-                summary.push({ project: projectSlug, name: group.label, scripts: group.scripts.length });
+                summary.push({ module: group.folder === '.' ? null : group.label, scripts: group.scripts.length });
             }
-            return summary;
+            return { project: projectSlug, groups: summary };
         },
     };
 

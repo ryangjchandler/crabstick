@@ -6,7 +6,9 @@ Hosted mode starts when you run `crabstick` with no folder and the database is c
 
 ## What it stores
 
-A project is a named group of scripts, such as a course module, and it has many scripts. Projects and scripts each have a slug, lowercase letters, numbers and dashes, and a position that sets their order. The page lists projects as groups, and a script's address is `#/<project>/<script>`, such as `#/custom-data-structures/structs`.
+A project, such as a course, has many modules, and a module, such as a chapter, has many scripts. A script can also sit directly in its project, outside any module. Projects, modules and scripts each have a slug, lowercase letters, numbers and dashes, and a position that sets their order.
+
+The page shows each project as a heading, its scripts outside any module first, then each module as a group. A script's slug is unique in its project and its address leaves the module out, `#/<project>/<script>` such as `#/rust-for-php-developers/structs`, so moving a script between modules keeps its address and saved reading position. Deleting a module keeps its scripts in the project.
 
 A script's title and length come from its Markdown, as described in [SPEC.md](SPEC.md), so a script needs a `# Title` line.
 
@@ -46,10 +48,10 @@ Choose the environment and run `node server.js token`. It prints the token once;
 Run the import from your machine against the hosted database. Enable the database's public endpoint, copy its connection details from View credentials into `DATABASE_URL`, then run:
 
 ```bash
-DATABASE_URL='mysql://…' crabstick import ~/code/my-course/scripts
+DATABASE_URL='mysql://…' crabstick import ~/code/my-course/scripts "My Course"
 ```
 
-Each group in the folder becomes a project, in the folder's order, with its scripts in theirs. Importing again updates projects and scripts with the same slugs and leaves the rest alone. Disable the public endpoint afterwards.
+The folder becomes one project with that name. Each subfolder group becomes a module, in the folder's order and named as the folder's README names it, and scripts at the top of the folder sit outside any module. A script's slug is its file name without the leading number; when two folders use the same file name, the folder goes in front. Importing again updates modules and scripts with the same slugs and leaves the rest alone. Disable the public endpoint afterwards.
 
 ## Connect an MCP client
 
@@ -63,14 +65,18 @@ Other clients take the same URL and header. It offers these tools:
 
 | Tool | What it does |
 | --- | --- |
-| `list_projects` | Every project in order, with its number of scripts |
+| `list_projects` | Every project in order, with its number of modules and scripts |
 | `create_project` | A new project, last unless given a position |
 | `update_project` | Rename a project, change its slug or move it |
-| `delete_project` | Delete a project and all its scripts |
-| `list_scripts` | A project's scripts in order, without their content |
+| `delete_project` | Delete a project with all its modules and scripts |
+| `list_modules` | A project's modules in order, with their number of scripts |
+| `create_module` | A new module, last in its project unless given a position |
+| `update_module` | Rename a module, change its slug or move it |
+| `delete_module` | Delete a module, keeping its scripts in the project |
+| `list_scripts` | A project's scripts in order with their modules, optionally one module's, without their content |
 | `get_script` | A script's Markdown |
-| `create_script` | A new script from Markdown, last in its project unless given a position |
-| `update_script` | Replace a script's Markdown, rename it, reorder it or move it to another project |
+| `create_script` | A new script from Markdown, in a module if given one, last there unless given a position |
+| `update_script` | Replace a script's Markdown, rename it, reorder it, or move it to another module or project |
 | `delete_script` | Delete a script |
 
 The `crabstick://spec` resource holds [SPEC.md](SPEC.md), so an agent can read the script format before writing one.

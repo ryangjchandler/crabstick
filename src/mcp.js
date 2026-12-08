@@ -8,6 +8,7 @@ const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const string = (description) => ({ type: 'string', description });
 const projectArg = string('The project\'s slug, from list_projects.');
 const scriptArg = string('The script\'s slug, from list_scripts.');
+const moduleArg = string('The module\'s slug, from list_modules.');
 const positionArg = { type: 'integer', description: 'Sort key: lower comes first, and equal positions sort by slug.' };
 const slugArg = string('Lowercase letters, numbers and single dashes. Defaults to one made from the name or title.');
 const contentArg = string('The whole script as Markdown, starting with a "# Title" line. Read the crabstick://spec resource for the format.');
@@ -16,14 +17,14 @@ function tools(db) {
     return [
         {
             name: 'list_projects',
-            description: 'Lists every project, in the order the teleprompter shows them, with how many scripts each has.',
+            description: 'Lists every project, in the order the teleprompter shows them, with how many modules and scripts each has.',
             inputSchema: { type: 'object', properties: {} },
             annotations: { readOnlyHint: true },
             run: () => db.listProjects(),
         },
         {
             name: 'create_project',
-            description: 'Creates a project, a named group of scripts such as a course module. It goes last unless you give a position.',
+            description: 'Creates a project, such as a course, which holds modules and scripts. It goes last unless you give a position.',
             inputSchema: { type: 'object', properties: { name: string('Shown as the group heading, such as "Custom Data Structures".'), slug: slugArg, position: positionArg }, required: ['name'] },
             run: (args) => db.createProject(args),
         },
@@ -42,9 +43,36 @@ function tools(db) {
             run: (args) => db.deleteProject(args),
         },
         {
-            name: 'list_scripts',
-            description: 'Lists a project\'s scripts in order, with their titles and lengths but not their content.',
+            name: 'list_modules',
+            description: 'Lists a project\'s modules in order, with how many scripts each has. A module is a named group of scripts in a project, such as a chapter of a course.',
             inputSchema: { type: 'object', properties: { project: projectArg }, required: ['project'] },
+            annotations: { readOnlyHint: true },
+            run: (args) => db.listModules(args),
+        },
+        {
+            name: 'create_module',
+            description: 'Creates a module in a project. It goes last unless you give a position.',
+            inputSchema: { type: 'object', properties: { project: projectArg, name: string('Shown as the group heading, such as "Custom Data Structures".'), slug: slugArg, position: positionArg }, required: ['project', 'name'] },
+            run: (args) => db.createModule(args),
+        },
+        {
+            name: 'update_module',
+            description: 'Renames a module, changes its slug, or moves it in its project. Only the fields you pass change. Script addresses don\'t include the module, so they stay the same.',
+            inputSchema: { type: 'object', properties: { project: projectArg, module: moduleArg, name: string('The new name.'), slug: string('The new slug.'), position: positionArg }, required: ['project', 'module'] },
+            annotations: { idempotentHint: true },
+            run: (args) => db.updateModule(args),
+        },
+        {
+            name: 'delete_module',
+            description: 'Deletes a module. Its scripts aren\'t deleted: they stay in the project, outside any module.',
+            inputSchema: { type: 'object', properties: { project: projectArg, module: moduleArg }, required: ['project', 'module'] },
+            annotations: { destructiveHint: true },
+            run: (args) => db.deleteModule(args),
+        },
+        {
+            name: 'list_scripts',
+            description: 'Lists a project\'s scripts in the order the teleprompter shows them, with their module, title and length but not their content. Scripts outside any module come first.',
+            inputSchema: { type: 'object', properties: { project: projectArg, module: string('Only list this module\'s scripts.') }, required: ['project'] },
             annotations: { readOnlyHint: true },
             run: (args) => db.listScripts(args),
         },
@@ -57,13 +85,13 @@ function tools(db) {
         },
         {
             name: 'create_script',
-            description: 'Adds a script to a project. Its title and length come from the Markdown. It goes last unless you give a position.',
-            inputSchema: { type: 'object', properties: { project: projectArg, content: contentArg, slug: slugArg, position: positionArg }, required: ['project', 'content'] },
+            description: 'Adds a script to a project, in a module if you name one. Its title and length come from the Markdown. It goes last in its module, or among the scripts outside any module, unless you give a position. Its slug must be unique in the project.',
+            inputSchema: { type: 'object', properties: { project: projectArg, content: contentArg, module: string('A module\'s slug, from list_modules. Omit it to put the script outside any module.'), slug: slugArg, position: positionArg }, required: ['project', 'content'] },
             run: (args) => db.createScript(args),
         },
         {
             name: 'update_script',
-            description: 'Replaces a script\'s Markdown, renames its slug, moves it in its project, or moves it to another project. Only the fields you pass change.',
+            description: 'Replaces a script\'s Markdown, renames its slug, reorders it, moves it to another module, or moves it to another project. Only the fields you pass change.',
             inputSchema: {
                 type: 'object',
                 properties: {
@@ -72,6 +100,7 @@ function tools(db) {
                     content: contentArg,
                     slug: string('The new slug.'),
                     position: positionArg,
+                    module: string('A module\'s slug to move the script into, or an empty string to take it out of its module. With move_to_project, a module in that project; otherwise a moved script leaves its module.'),
                     move_to_project: string('Another project\'s slug, to move the script there. It goes last unless you give a position.'),
                 },
                 required: ['project', 'script'],
@@ -108,7 +137,7 @@ export function mcpServer(db, { version, spec }) {
                     protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[0],
                     capabilities: { tools: {}, resources: {} },
                     serverInfo: { name: 'crabstick', title: 'Crabstick', version },
-                    instructions: 'Crabstick is a teleprompter for recording coding screencasts. It stores scripts in projects. Read the crabstick://spec resource before writing a script.',
+                    instructions: 'Crabstick is a teleprompter for recording coding screencasts. It stores scripts in projects, optionally grouped into modules. Read the crabstick://spec resource before writing a script.',
                 });
             case 'ping':
                 return result(id, {});

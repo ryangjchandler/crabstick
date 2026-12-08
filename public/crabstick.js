@@ -180,24 +180,34 @@ async function showPicker(message = '') {
 
     const groups = await (await api('/api/scripts')).json();
     const last = store.get('last', null);
+
+    // Hosted mode tags each group (a module) with its project; a folder's groups have no project.
+    const projects = [];
+    for (const group of groups) {
+        if (!projects.length || projects.at(-1).name !== group.project) projects.push({ name: group.project, groups: [] });
+        projects.at(-1).groups.push(group);
+    }
+    const renderGroup = (project, group) => `<section class="group">${group.label ? `<h2>${escape(group.label)}</h2>` : ''}<ol>`
+        + group.scripts.map((item) => {
+            const saved = store.get(`beat:${item.path}`, 0);
+            return `<li data-search="${escape(`${project ?? ''} ${group.label} ${item.title}`.toLowerCase())}">`
+                + `<a href="#/${encodeURI(item.path)}"${item.path === last ? ' class="last"' : ''}>${escape(item.title)}</a>`
+                + `<span class="meta">${escape((item.length ?? '').replace(/^about /, ''))}${saved ? ` · at beat ${saved + 1}` : ''}</span></li>`;
+        }).join('')
+        + `</ol></section>`;
+
     app.innerHTML = (message ? `<p class="message">${escape(message)}</p>` : '')
         + `<input class="filter" type="search" placeholder="Filter scripts" autofocus>`
-        + `<div class="groups">`
-        + groups.map((group) => `<section class="group"><h2>${escape(group.label)}</h2><ol>`
-            + group.scripts.map((item) => {
-                const saved = store.get(`beat:${item.path}`, 0);
-                return `<li data-search="${escape(`${group.label} ${item.title}`.toLowerCase())}">`
-                    + `<a href="#/${encodeURI(item.path)}"${item.path === last ? ' class="last"' : ''}>${escape(item.title)}</a>`
-                    + `<span class="meta">${escape((item.length ?? '').replace(/^about /, ''))}${saved ? ` · at beat ${saved + 1}` : ''}</span></li>`;
-            }).join('')
-            + `</ol></section>`).join('')
-        + `</div>`;
+        + projects.map((project) => `<section class="project">`
+            + (project.name ? `<h1>${escape(project.name)}</h1>` : '')
+            + `<div class="groups">${project.groups.map((group) => renderGroup(project.name, group)).join('')}</div>`
+            + `</section>`).join('');
 
     const filter = app.querySelector('.filter');
     filter.addEventListener('input', () => {
         const words = filter.value.toLowerCase().split(/\s+/).filter(Boolean);
         app.querySelectorAll('li').forEach((li) => { li.hidden = !words.every((word) => li.dataset.search.includes(word)); });
-        app.querySelectorAll('.group').forEach((group) => { group.hidden = !group.querySelector('li:not([hidden])'); });
+        app.querySelectorAll('.group, .project').forEach((section) => { section.hidden = !section.querySelector('li:not([hidden])'); });
     });
     filter.addEventListener('keydown', (event) => {
         if (event.key === 'Enter') app.querySelector('li:not([hidden]) a')?.click();
