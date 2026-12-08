@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Runs each time the orb wakes: make sure the local MySQL that setup installed is up.
+set -euo pipefail
+
+if systemctl cat mysql >/dev/null 2>&1 && ! systemctl is-active --quiet mysql; then
+  sudo systemctl start mysql
+fi

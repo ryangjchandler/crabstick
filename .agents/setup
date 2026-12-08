@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Prepares a fresh Amp orb for Crabstick: Node dependencies, plus a local MySQL 8.4 for hosted mode.
+# Safe to rerun on a restored snapshot.
+#
+# Hosted mode against the local database:
+#   DATABASE_URL=mysql://root@127.0.0.1:3306/crabstick CRABSTICK_PASSWORD=secret node server.js
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+step() {
+  local name="$1"
+  shift
+  echo "==> ${name}"
+  local start=$SECONDS
+  "$@"
+  echo "<== ${name} ($((SECONDS - start))s)"
+}
+
+check_node() {
+  local major
+  major="$(node -p 'process.versions.node.split(".")[0]')"
+  if ((major < 20)); then
+    echo "Crabstick needs Node.js 20 or newer; this orb has $(node --version)." >&2
+    exit 1
+  fi
+  node --version
+}
+
+install_mysql() {
+  # Laravel Cloud's Laravel MySQL is 8.4, and Debian ships only MariaDB, so use Oracle's 8.4 LTS repository.
+  if ! dpkg-query -W -f='${Status}' mysql-community-server 2>/dev/null | grep -q "install ok installed"; then
+    curl -fsSL --compressed https://repo.mysql.com/RPM-GPG-KEY-mysql-2025 | sudo gpg --dearmor --yes -o /usr/share/keyrings/mysql.gpg
+    echo "deb [signed-by=/usr/share/keyrings/mysql.gpg] https://repo.mysql.com/apt/debian $(. /etc/os-release && echo "$VERSION_CODENAME") mysql-8.4-lts" |
+      sudo tee /etc/apt/sources.list.d/mysql.list >/dev/null
+    sudo apt-get update -qq
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mysql-community-server
+  fi
+
+  # Orbs are disposable: trade durability for speed.
+  local conf=/etc/mysql/mysql.conf.d/orb.cnf
+  local wanted=$'[mysqld]\nskip-log-bin\ninnodb_flush_log_at_trx_commit = 0\ninnodb_doublewrite = 0\nsync_binlog = 0\n'
+  if [[ "$(cat "$conf" 2>/dev/null)"$'\n' != "$wanted" ]]; then
+    printf '%s' "$wanted" | sudo tee "$conf" >/dev/null
+    sudo systemctl restart mysql
+  fi
+  # systemd owns the server, so it keeps running after setup and in orbs restored from the snapshot.
+  sudo systemctl enable --now mysql
+
+  # root with an empty password over TCP, and a database for hosted mode.
+  sudo mysql -e "ALTER USER 'root'@'localhost' IDENTIFIED WITH caching_sha2_password BY ''; CREATE DATABASE IF NOT EXISTS crabstick;"
+}
+
+migrate() {
+  DATABASE_URL=mysql://root@127.0.0.1:3306/crabstick node server.js migrate
+}
+
+step "Check Node.js" check_node
+step "npm ci" npm ci --no-audit --no-fund
+step "Install MySQL" install_mysql
+step "Create Crabstick tables" migrate
