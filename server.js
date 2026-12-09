@@ -48,7 +48,7 @@ if (['token', 'import', 'migrate'].includes(command)) {
         if (command === 'import') {
             const result = await db.importFolder(rest[0], rest.slice(1).join(' '));
             console.log(`Project ${result.project}:`);
-            for (const group of result.groups) console.log(`  ${group.module ?? '(no module)'}: ${group.scripts} scripts`);
+            for (const group of result.groups) console.log(`  ${group.module ?? '(no module)'}: ${group.scripts} scripts, ${group.attachments} attachments`);
         }
     } finally {
         await db.close();
@@ -161,6 +161,11 @@ async function handle(request, response) {
     if (path === '/api/script') {
         const markdown = await store.read(url.searchParams.get('path'));
         return markdown === null ? send(response, 404, { error: 'Script not found' }) : send(response, 200, markdown, 'text/markdown');
+    }
+
+    if (path === '/api/attachments') {
+        const attachments = await store.attachments(url.searchParams.get('path'));
+        return attachments === null ? send(response, 404, { error: 'Script not found' }) : send(response, 200, attachments);
     }
 
     if (path === '/') return send(response, 200, file('index.html'), 'text/html');

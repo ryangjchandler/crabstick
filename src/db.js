@@ -47,6 +47,16 @@ const schema = [
         UNIQUE KEY scripts_project_slug (project_id, slug),
         CONSTRAINT scripts_project FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS attachments (
+        id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        script_id BIGINT UNSIGNED NOT NULL,
+        name VARCHAR(191) NOT NULL,
+        content MEDIUMTEXT NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY attachments_script_name (script_id, name),
+        CONSTRAINT attachments_script FOREIGN KEY (script_id) REFERENCES scripts (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     `CREATE TABLE IF NOT EXISTS tokens (
         id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
         token_hash CHAR(64) NOT NULL UNIQUE,
@@ -80,6 +90,14 @@ function position(args) {
     if (args.position === undefined || args.position === null) return undefined;
     if (!Number.isInteger(args.position)) throw new UserError('position must be a whole number.');
     return args.position;
+}
+
+// A file name, such as "structs.rs" or "src/main.rs". Its extension picks the highlighting.
+function attachmentName(value) {
+    if (value.length > 191 || /[\n\r\t]/.test(value) || value.trim() !== value) {
+        throw new UserError('name must be a file name of up to 191 characters on one line, such as "structs.rs" or "src/main.rs".');
+    }
+    return value;
 }
 
 function meta(content) {
@@ -198,6 +216,15 @@ export async function openDatabase() {
                 );
                 return row?.content ?? null;
             },
+            async attachments(path) {
+                const [projectSlug, scriptSlug, ...rest] = String(path ?? '').split('/');
+                if (!projectSlug || !scriptSlug || rest.length) return null;
+                const [script] = await query(
+                    'SELECT s.id FROM scripts s JOIN projects p ON p.id = s.project_id WHERE p.slug = ? AND s.slug = ?',
+                    [projectSlug, scriptSlug],
+                );
+                return script ? query('SELECT name, content FROM attachments WHERE script_id = ? ORDER BY id', [script.id]) : null;
+            },
         },
 
         async listProjects() {
@@ -282,7 +309,8 @@ export async function openDatabase() {
         async listScripts(args) {
             const project = await findProject(text(args, 'project'));
             const filter = args.module ? (await findModule(project, text(args, 'module'))).id : undefined;
-            return query(`SELECT s.slug, s.title, m.slug AS module, s.length, s.position, s.updated_at
+            return query(`SELECT s.slug, s.title, m.slug AS module, s.length, s.position,
+                    (SELECT COUNT(*) FROM attachments a WHERE a.script_id = s.id) AS attachments, s.updated_at
                 FROM scripts s LEFT JOIN modules m ON m.id = s.module_id
                 WHERE s.project_id = ?${filter ? ' AND s.module_id = ?' : ''}
                 ORDER BY m.id IS NOT NULL, m.position, m.slug, s.position, s.slug`, filter ? [project.id, filter] : [project.id]);
@@ -338,9 +366,44 @@ export async function openDatabase() {
             return { deleted: `${project.slug}/${script.slug}` };
         },
 
+        async listAttachments(args) {
+            const { script } = await findScript(text(args, 'project'), text(args, 'script'));
+            return query(`SELECT name, CHAR_LENGTH(TRIM(TRAILING '\\n' FROM content)) - CHAR_LENGTH(REPLACE(TRIM(TRAILING '\\n' FROM content), '\\n', '')) + 1 AS \`lines\`, updated_at
+                FROM attachments WHERE script_id = ? ORDER BY id`, [script.id]);
+        },
+
+        async getAttachment(args) {
+            const { project, script } = await findScript(text(args, 'project'), text(args, 'script'));
+            const name = text(args, 'name');
+            const [row] = await query('SELECT content FROM attachments WHERE script_id = ? AND name = ?', [script.id, name]);
+            if (!row) throw new UserError(`"${project.slug}/${script.slug}" has no attachment called "${name}". list_attachments shows them.`);
+            return row.content;
+        },
+
+        // Creates the attachment, or replaces the one with the same name.
+        async saveAttachment(args) {
+            const { project, script } = await findScript(text(args, 'project'), text(args, 'script'));
+            const name = attachmentName(text(args, 'name'));
+            const content = text(args, 'content');
+            await query(
+                'INSERT INTO attachments (script_id, name, content) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE content = VALUES(content)',
+                [script.id, name, content],
+            );
+            return { project: project.slug, script: script.slug, name, lines: content.replace(/\n$/, '').split('\n').length };
+        },
+
+        async deleteAttachment(args) {
+            const { project, script } = await findScript(text(args, 'project'), text(args, 'script'));
+            const name = text(args, 'name');
+            const result = await query('DELETE FROM attachments WHERE script_id = ? AND name = ?', [script.id, name]);
+            if (!result.affectedRows) throw new UserError(`"${project.slug}/${script.slug}" has no attachment called "${name}". list_attachments shows them.`);
+            return { deleted: `${project.slug}/${script.slug}/${name}` };
+        },
+
         // Copies a folder into one project: each subfolder group becomes a module, in the folder's order,
-        // and scripts at the top of the folder sit outside any module. Modules and scripts with the same
-        // slugs are updated, so importing again refreshes them.
+        // and scripts at the top of the folder sit outside any module. The files a script's Code field
+        // links to become its attachments. Modules, scripts and attachments with the same slugs or names
+        // are updated, so importing again refreshes them.
         async importFolder(folder, name) {
             const source = folderStore(folder);
             const projectSlug = slug(slugify(name));
@@ -363,6 +426,7 @@ export async function openDatabase() {
             const summary = [];
             for (const [index, group] of groups.entries()) {
                 let moduleId = null;
+                let attachments = 0;
                 if (group.folder !== '.') {
                     const moduleSlug = slugify(group.folder.split('/').pop());
                     await query(
@@ -382,8 +446,16 @@ export async function openDatabase() {
                             position = VALUES(position), content = VALUES(content)`,
                         [project.id, moduleId, scriptSlug, found.title ?? item.title, found.length, scriptIndex + 1, content],
                     );
+                    const [script] = await query('SELECT id FROM scripts WHERE project_id = ? AND slug = ?', [project.id, scriptSlug]);
+                    for (const file of await source.attachments(item.path)) {
+                        await query(
+                            'INSERT INTO attachments (script_id, name, content) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE content = VALUES(content)',
+                            [script.id, file.name, file.content],
+                        );
+                        attachments++;
+                    }
                 }
-                summary.push({ module: group.folder === '.' ? null : group.label, scripts: group.scripts.length });
+                summary.push({ module: group.folder === '.' ? null : group.label, scripts: group.scripts.length, attachments });
             }
             return { project: projectSlug, groups: summary };
         },

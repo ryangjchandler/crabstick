@@ -68,10 +68,16 @@ Lines starting with `>` that come before the first paragraph or code block are t
 | --- | --- |
 | `Length` | How long the recording runs, such as `about 8 minutes`. Also shown in the script list, without "about", when it's in the first 12 lines. |
 | `Project` | The project the episode belongs to. |
-| `Code` | The finished code the script builds up to. Links show as their text. |
+| `Code` | The finished code the script builds up to. Links show as their text. In local mode, each file it links to, relative to the script, is an attachment; see below. |
 | `Before recording` | What to have open and ready before the take. |
 
-Other fields, such as `> **Re-record:** ...`, are allowed and ignored. Header lines that aren't fields are ignored. A `>` line after the header is shown as narration, `>` included.
+Other fields, such as `> **Re-record:** ...`, are allowed and ignored.
+
+### Attachments
+
+A script's attachments are files kept with it for reference, usually the full example code it builds up to, such as `structs.rs`. Crabstick shows them in a panel beside the script, one tab per file, with syntax highlighting picked by the file's extension: `.rs`, `.php`, `.js`, `.ts`, `.json`, `.sh`, `.toml` and `.yaml`. Other files show as plain text.
+
+In local mode, a script's attachments are the files its `Code` field links to, relative to the script, such as `` > **Code:** [`structs.rs`](../../episodes/examples/structs.rs) ``. Crabstick reads them even when they're outside the scripts folder, and skips links to URLs and to files that don't exist. In [hosted mode](HOSTING.md), attachments are stored with the script. Header lines that aren't fields are ignored. A `>` line after the header is shown as narration, `>` included.
 
 ## Body
 

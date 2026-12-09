@@ -1,10 +1,10 @@
 // Scripts read from a folder of Markdown files: local mode, and the source for `crabstick import`.
 // SPEC.md describes how groups are named and ordered.
 
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, dirname, extname, join, relative, sep } from 'node:path';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 
-import { scriptMeta } from './markdown.js';
+import { codeLinks, scriptMeta } from './markdown.js';
 
 // Group labels and order from the folder's README.md: a link to a subfolder's README.md is named
 // by its link text, and a link to a script by the "## " heading above it.
@@ -69,5 +69,25 @@ export function folderStore(folder) {
         }
     }
 
-    return { description: root, groups: async () => groups(), read: async (path) => read(path) };
+    // The files the script's Code field links to, even outside the folder, since the script names them.
+    function attachments(path) {
+        const markdown = read(path);
+        if (markdown === null) return null;
+        return linkedFiles(realpathSync(join(root, path)), markdown);
+    }
+
+    return { description: root, groups: async () => groups(), read: async (path) => read(path), attachments: async (path) => attachments(path) };
+}
+
+// A script's attachments: each file its Code field links to that exists, named by its file name.
+function linkedFiles(scriptFile, markdown) {
+    return codeLinks(markdown).flatMap((target) => {
+        const file = resolve(dirname(scriptFile), target);
+        try {
+            if (!statSync(file).isFile() || statSync(file).size > 1_000_000) return [];
+            return [{ name: basename(file), content: readFileSync(file, 'utf8') }];
+        } catch {
+            return [];
+        }
+    });
 }

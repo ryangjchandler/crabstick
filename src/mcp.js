@@ -9,6 +9,7 @@ const string = (description) => ({ type: 'string', description });
 const projectArg = string('The project\'s slug, from list_projects.');
 const scriptArg = string('The script\'s slug, from list_scripts.');
 const moduleArg = string('The module\'s slug, from list_modules.');
+const attachmentArg = string('The attachment\'s name, from list_attachments.');
 const positionArg = { type: 'integer', description: 'Sort key: lower comes first, and equal positions sort by slug.' };
 const slugArg = string('Lowercase letters, numbers and single dashes. Defaults to one made from the name or title.');
 const contentArg = string('The whole script as Markdown, starting with a "# Title" line. Read the crabstick://spec resource for the format.');
@@ -71,7 +72,7 @@ function tools(db) {
         },
         {
             name: 'list_scripts',
-            description: 'Lists a project\'s scripts in the order the teleprompter shows them, with their module, title and length but not their content. Scripts outside any module come first.',
+            description: 'Lists a project\'s scripts in the order the teleprompter shows them, with their module, title, length and number of attachments but not their content. Scripts outside any module come first.',
             inputSchema: { type: 'object', properties: { project: projectArg, module: string('Only list this module\'s scripts.') }, required: ['project'] },
             annotations: { readOnlyHint: true },
             run: (args) => db.listScripts(args),
@@ -110,10 +111,47 @@ function tools(db) {
         },
         {
             name: 'delete_script',
-            description: 'Deletes a script. This can\'t be undone.',
+            description: 'Deletes a script and its attachments. This can\'t be undone.',
             inputSchema: { type: 'object', properties: { project: projectArg, script: scriptArg }, required: ['project', 'script'] },
             annotations: { destructiveHint: true },
             run: (args) => db.deleteScript(args),
+        },
+        {
+            name: 'list_attachments',
+            description: 'Lists a script\'s attachments by name, with their number of lines. An attachment is a file kept with a script for reference, such as the finished example code it builds up to, shown in a panel beside the script.',
+            inputSchema: { type: 'object', properties: { project: projectArg, script: scriptArg }, required: ['project', 'script'] },
+            annotations: { readOnlyHint: true },
+            run: (args) => db.listAttachments(args),
+        },
+        {
+            name: 'get_attachment',
+            description: 'Returns one of a script\'s attachments.',
+            inputSchema: { type: 'object', properties: { project: projectArg, script: scriptArg, name: attachmentArg }, required: ['project', 'script', 'name'] },
+            annotations: { readOnlyHint: true },
+            run: (args) => db.getAttachment(args),
+        },
+        {
+            name: 'save_attachment',
+            description: 'Attaches a file to a script, or replaces the attachment with the same name. Use it for the full example code a script builds up to.',
+            inputSchema: {
+                type: 'object',
+                properties: {
+                    project: projectArg,
+                    script: scriptArg,
+                    name: string('A file name, such as "structs.rs" or "src/main.rs". Its extension sets the syntax highlighting.'),
+                    content: string('The whole file, exactly as it should read.'),
+                },
+                required: ['project', 'script', 'name', 'content'],
+            },
+            annotations: { idempotentHint: true },
+            run: (args) => db.saveAttachment(args),
+        },
+        {
+            name: 'delete_attachment',
+            description: 'Deletes one of a script\'s attachments. This can\'t be undone.',
+            inputSchema: { type: 'object', properties: { project: projectArg, script: scriptArg, name: attachmentArg }, required: ['project', 'script', 'name'] },
+            annotations: { destructiveHint: true },
+            run: (args) => db.deleteAttachment(args),
         },
     ];
 }

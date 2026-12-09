@@ -8,6 +8,23 @@ export function scriptMeta(markdown) {
     };
 }
 
+// The files a script's "Code" header field links to, as relative paths, such as "../examples/structs.rs".
+// They're the script's attachments in local mode, and `crabstick import` copies them in.
+export function codeLinks(markdown) {
+    const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+    const field = lines.slice(0, 12).find((line) => /^>\s*\*\*Code:\*\*/.test(line)) ?? '';
+    return [...field.matchAll(/\]\(([^)\s]+)\)/g)]
+        .map((match) => {
+            const target = match[1].replace(/[?#].*$/, '');
+            try {
+                return decodeURI(target);
+            } catch {
+                return target;
+            }
+        })
+        .filter((target) => target && !/^[a-z][a-z0-9+.-]*:/i.test(target) && !target.startsWith('/'));
+}
+
 // "Structs & Enums" becomes "structs-and-enums", and "01-structs.md" becomes "structs".
 export function slugify(text) {
     return String(text)

@@ -187,6 +187,90 @@ figcaption {
 
 .end { margin-top: 2em; text-align: center; color: var(--muted); font-size: 0.6em; text-transform: uppercase; letter-spacing: 0.1em; }
 
+/* Attachments: the full code beside the script, small and quiet, for reference */
+
+.bar .code-toggle {
+    padding: 2px 10px;
+    border: 1px solid #2a2f39;
+    border-radius: 6px;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+}
+.bar .code-toggle:hover, .bar .code-toggle.on { color: var(--text); }
+.bar .code-toggle.on { border-color: var(--type); }
+
+body { --panel: min(42vw, 760px); }
+body.with-code { padding-right: var(--panel); }
+.attachments {
+    position: fixed;
+    z-index: 3;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: var(--panel);
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid #232833;
+    background: #12151b;
+}
+.attachments[hidden] { display: none; }
+.attachments nav {
+    display: flex;
+    gap: 4px;
+    padding: 7px 8px;
+    border-bottom: 1px solid #232833;
+    overflow-x: auto;
+}
+.attachments nav button {
+    flex: none;
+    padding: 3px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--muted);
+    font: 13px/1.4 var(--mono);
+    cursor: pointer;
+}
+.attachments nav button:hover { color: var(--text); }
+.attachments nav button.active { background: #1f242d; color: var(--text); }
+.attachments nav .close { margin-left: auto; font-family: inherit; }
+.source {
+    flex: 1;
+    margin: 0;
+    padding: 10px 0 40vh;
+    overflow: auto;
+    counter-reset: line;
+    font: max(12px, calc(var(--size) * 0.47))/1.55 var(--mono);
+    color: #d6d9df;
+}
+.source .row { white-space: pre; padding-right: 16px; }
+.source .row::before {
+    counter-increment: line;
+    content: counter(line);
+    display: inline-block;
+    width: 4ch;
+    margin-right: 2ch;
+    text-align: right;
+    color: #454c59;
+}
+.source .keyword { color: var(--show); }
+.source .string { color: #a6d98a; }
+.source .comment { color: #6b7385; font-style: italic; }
+.source .number { color: var(--edit); }
+.source .type { color: var(--screen); }
+.source .function { color: #f2d48c; }
+.source .macro { color: #5ed4c4; }
+.source .meta, .source .variable { color: #e8a6b0; }
+
+/* On a narrow window the panel covers the script instead of squeezing it */
+@media (max-width: 900px) {
+    body.with-code { padding-right: 0; }
+    body { --panel: 100vw; }
+}
+
 /* Script picker */
 
 .picking { font-size: 16px; }

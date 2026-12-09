@@ -12,6 +12,8 @@ The page shows each project as a heading, its scripts outside any module first, 
 
 A script's title and length come from its Markdown, as described in [SPEC.md](SPEC.md), so a script needs a `# Title` line.
 
+A script can also have attachments, files such as the finished example code, which the page shows in a panel beside the script. Each has a name, such as `structs.rs`, that's unique within its script, and deleting a script deletes its attachments.
+
 ## Settings
 
 | Variable | Use |
@@ -51,7 +53,7 @@ Run the import from your machine against the hosted database. Enable the databas
 DATABASE_URL='mysql://…' crabstick import ~/code/my-course/scripts "My Course"
 ```
 
-The folder becomes one project with that name. Each subfolder group becomes a module, in the folder's order and named as the folder's README names it, and scripts at the top of the folder sit outside any module. A script's slug is its file name without the leading number; when two folders use the same file name, the folder goes in front. Importing again updates modules and scripts with the same slugs and leaves the rest alone. Disable the public endpoint afterwards.
+The folder becomes one project with that name. Each subfolder group becomes a module, in the folder's order and named as the folder's README names it, and scripts at the top of the folder sit outside any module. A script's slug is its file name without the leading number; when two folders use the same file name, the folder goes in front. The files each script's `Code` field links to become its attachments. Importing again updates modules, scripts and attachments with the same slugs or names and leaves the rest alone. Disable the public endpoint afterwards.
 
 ## Connect an MCP client
 
@@ -73,11 +75,15 @@ Other clients take the same URL and header. It offers these tools:
 | `create_module` | A new module, last in its project unless given a position |
 | `update_module` | Rename a module, change its slug or move it |
 | `delete_module` | Delete a module, keeping its scripts in the project |
-| `list_scripts` | A project's scripts in order with their modules, optionally one module's, without their content |
+| `list_scripts` | A project's scripts in order with their modules and number of attachments, optionally one module's, without their content |
 | `get_script` | A script's Markdown |
 | `create_script` | A new script from Markdown, in a module if given one, last there unless given a position |
 | `update_script` | Replace a script's Markdown, rename it, reorder it, or move it to another module or project |
-| `delete_script` | Delete a script |
+| `delete_script` | Delete a script and its attachments |
+| `list_attachments` | A script's attachments, with their number of lines |
+| `get_attachment` | One attachment's content |
+| `save_attachment` | Attach a file to a script, or replace the one with the same name |
+| `delete_attachment` | Delete an attachment |
 
 The `crabstick://spec` resource holds [SPEC.md](SPEC.md), so an agent can read the script format before writing one.
 

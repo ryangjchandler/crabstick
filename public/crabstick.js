@@ -130,10 +130,11 @@ function renderHeader(header) {
 }
 
 async function showScript(path) {
-    const response = await api(`/api/script?path=${encodeURIComponent(path)}`);
+    const query = encodeURIComponent(path);
+    const [response, files] = await Promise.all([api(`/api/script?path=${query}`), api(`/api/attachments?path=${query}`)]);
     if (!response.ok) return showPicker(`Couldn't open ${path}.`);
     const parsed = parse(await response.text());
-    script = { path, beats: toBeats(parsed.blocks) };
+    script = { path, beats: toBeats(parsed.blocks), attachments: files.ok ? await files.json() : [] };
     store.set('last', path);
 
     document.title = `${parsed.title} · Crabstick`;
@@ -143,8 +144,130 @@ async function showScript(path) {
         + script.beats.map((blocks, index) => `<section class="beat" data-beat="${index}">${blocks.map(renderBlock).join('')}</section>`).join('')
         + `<p class="end">End of script</p>`;
 
+    if (script.attachments.length) showAttachment(store.get(`file:${path}`, null));
+    setPanel(store.get('panel', true));
     setBeat(store.get(`beat:${path}`, 0), 'instant');
 }
+
+// Attachments ----------------------------------------------------------------
+
+// A script's attachments, such as the finished example code, sit in a panel beside it for reference.
+const panel = document.querySelector('.attachments');
+const codeToggle = bar.querySelector('.code-toggle');
+
+const languages = {
+    rs: 'rust', php: 'php', js: 'js', mjs: 'js', cjs: 'js', jsx: 'js', ts: 'js', tsx: 'js', json: 'js',
+    sh: 'sh', bash: 'sh', zsh: 'sh', toml: 'toml', yaml: 'toml', yml: 'toml',
+};
+const words = (list) => new Set(list.split(' '));
+const keywords = {
+    rust: words('as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while'),
+    php: words('abstract and array as break case catch class clone const continue declare default do echo else elseif empty enum extends false final finally fn for foreach function global if implements include instanceof interface isset list match namespace new null or private protected public readonly require require_once return static switch throw trait true try unset use var while yield'),
+    js: words('as async await break case catch class const continue default delete do else export extends false finally for from function if import in instanceof interface let new null of return static super switch this throw true try type typeof undefined var void while yield'),
+    sh: words('case do done elif else esac export fi for function if in local return then until while'),
+    toml: words('true false'),
+};
+const rustTypes = words('bool char str i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64');
+
+// Each rule is tried at every position in order; the first that matches there wins.
+function rulesFor(lang) {
+    const rules = [];
+    if (['rust', 'php', 'js'].includes(lang)) rules.push(['comment', /\/\/.*|\/\*[\s\S]*?\*\//y]);
+    if (['php', 'sh', 'toml'].includes(lang)) rules.push(['comment', /#(?!\[).*/y]);
+    if (lang === 'rust') rules.push(['meta', /#!?\[[^\]\n]*\]/y], ['string', /b?r(#*)"[\s\S]*?"\1/y]);
+    if (lang === 'toml') rules.push(['keyword', /\[\[?[^\]\n]+\]\]?/y, { lineStart: true }]);
+    rules.push(['string', /b?"(?:\\[\s\S]|[^"\\])*"/y]);
+    if (lang === 'rust') rules.push(['string', /b?'(?:\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F]+\}|.)|[^'\\\n])'/y], ['type', /'[A-Za-z_]\w*/y]);
+    else rules.push(['string', /'(?:\\[\s\S]|[^'\\])*'/y]);
+    if (lang === 'js') rules.push(['string', /`(?:\\[\s\S]|[^`\\])*`/y]);
+    if (['php', 'sh'].includes(lang)) rules.push(['variable', /\$\{?\w+\}?/y]);
+    rules.push(['number', /(?:0x[\da-fA-F_]+|0b[01_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)(?:[a-z]\w*)?/y]);
+    rules.push(['word', /[A-Za-z_]\w*/y]);
+    return rules;
+}
+
+function classifyWord(word, lang, next) {
+    if (keywords[lang]?.has(word)) return 'keyword';
+    if (lang === 'rust' && next.startsWith('!')) return 'macro';
+    if (lang === 'rust' && rustTypes.has(word)) return 'type';
+    if (!['rust', 'php', 'js'].includes(lang)) return '';
+    if (/^\s*\(/.test(next)) return 'function';
+    return /^[A-Z]/.test(word) ? 'type' : '';
+}
+
+// Returns the file as lines of HTML, with spans for each highlighted token.
+function highlight(code, lang) {
+    const tokens = [];
+    const rules = lang ? rulesFor(lang) : [];
+    let plain = '';
+    for (let at = 0; at < code.length;) {
+        let found = null;
+        for (const [kind, pattern, options] of rules) {
+            if (options?.lineStart && at > 0 && code[at - 1] !== '\n') continue;
+            pattern.lastIndex = at;
+            const match = pattern.exec(code);
+            if (match) {
+                found = [kind, match[0]];
+                break;
+            }
+        }
+        if (!found) {
+            plain += code[at++];
+            continue;
+        }
+        if (found[0] === 'word') found[0] = classifyWord(found[1], lang, code.slice(at + found[1].length, at + found[1].length + 3));
+        if (plain) tokens.push(['', plain]);
+        plain = '';
+        tokens.push(found);
+        at += found[1].length;
+    }
+    if (plain) tokens.push(['', plain]);
+
+    const lines = [''];
+    for (const [kind, text] of tokens) {
+        text.split('\n').forEach((part, index) => {
+            if (index) lines.push('');
+            if (part) lines[lines.length - 1] += kind ? `<span class="${kind}">${escape(part)}</span>` : escape(part);
+        });
+    }
+    if (lines.length > 1 && lines.at(-1) === '') lines.pop();
+    return lines;
+}
+
+function showAttachment(name) {
+    const files = script.attachments;
+    const file = files.find((item) => item.name === name) ?? files[0];
+    store.set(`file:${script.path}`, file.name);
+    const lang = languages[file.name.split('.').pop().toLowerCase()] ?? '';
+    panel.innerHTML = `<nav>`
+        + files.map((item) => `<button type="button" data-file="${escape(item.name)}"${item === file ? ' class="active"' : ''}>${escape(item.name)}</button>`).join('')
+        + `<button type="button" class="close" title="Hide the code (c)">Hide</button></nav>`
+        + `<pre class="source">${highlight(file.content.replace(/\r\n/g, '\n'), lang).map((line) => `<div class="row">${line}</div>`).join('')}</pre>`;
+}
+
+// Opening or closing the panel moves the text, so the current beat is put back in place.
+function setPanel(open) {
+    const has = Boolean(script?.attachments.length);
+    codeToggle.hidden = !has;
+    codeToggle.classList.toggle('on', has && open);
+    panel.hidden = !(has && open);
+    document.body.classList.toggle('with-code', has && open);
+}
+
+function togglePanel() {
+    if (!script?.attachments.length) return;
+    store.set('panel', panel.hidden);
+    setPanel(panel.hidden);
+    setBeat(beat, 'instant');
+}
+
+codeToggle.addEventListener('click', togglePanel);
+panel.addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    if (button.classList.contains('close')) return togglePanel();
+    showAttachment(button.dataset.file);
+});
 
 function setBeat(index, behavior = 'smooth') {
     if (!script) return;
@@ -173,6 +296,7 @@ window.addEventListener('wheel', () => { scrollTarget = null; }, { passive: true
 
 async function showPicker(message = '') {
     script = null;
+    setPanel(false);
     document.title = 'Crabstick';
     document.body.className = 'picking';
     bar.querySelector('.title').textContent = 'Pick a script';
@@ -254,6 +378,7 @@ const keys = {
 document.addEventListener('keydown', (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey || event.target.matches('input')) return;
     if (event.key === 'Escape' && script) return (location.hash = '#/');
+    if (event.key === 'c') return togglePanel();
     if (!keys[event.key]) return;
     event.preventDefault();
     run(keys[event.key]);
